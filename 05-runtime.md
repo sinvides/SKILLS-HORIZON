@@ -1,12 +1,12 @@
-# 05 — Крейт `horizon-mod-runtime`
+# 05 — The `horizon-mod-runtime` crate
 
-Путь: `$SDK\api\crates\horizon-mod-runtime` (17 файлов, ~5 992 строки).
+Path: `$SDK\api\crates\horizon-mod-runtime` (17 files, ~5 992 lines).
 
-**Важное уточнение:** это **не** WASM-гостевой/guest-transport слой. Само описание: «Engine-independent storage and registration machinery shared by the game and mod API». Реальные WASM-точки входа находятся выше — в `horizon-mod-api/src/wire/wire_guest.rs` и `generated/wire_guest_generated.rs`.
+**Important clarification:** this is **not** a WASM-guest/guest-transport layer. Its own description reads: "Engine-independent storage and registration machinery shared by the game and mod API". The actual WASM entry points are higher up — in `horizon-mod-api/src/wire/wire_guest.rs` and `generated/wire_guest_generated.rs`.
 
-Зависимость только одна: `horizon-core`. Feature `test-work-count`. `build = false`.
+There is only one dependency: `horizon-core`. Feature `test-work-count`. `build = false`.
 
-## Корень
+## Root
 
 `src/lib.rs`:
 
@@ -14,76 +14,76 @@
 pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 30_000;
 ```
 
-Комментарий: самый длинный production-бюджет гостевого вызова (один epoch-тик ≈ 1 мс); дедлайн приёма payload должен превышать его, чтобы load-вызов не исчерпал очередь.
+Comment: the longest production guest-call budget (one epoch tick ≈ 1 ms); the payload acceptance deadline must exceed it so that a load call does not exhaust the queue.
 
-Модули: `attachments`, `byte_channel`, `capability_generations`, `dispatch_failures`, `registry_keys`, `block_definitions`, `block_entities`, `subscribers`, `water_tickets`.
+Modules: `attachments`, `byte_channel`, `capability_generations`, `dispatch_failures`, `registry_keys`, `block_definitions`, `block_entities`, `subscribers`, `water_tickets`.
 
-## `attachments.rs` (1 856 строк)
+## `attachments.rs` (1 856 lines)
 
-Типизированные нативные данные мода на серверных держателях.
+Typed native mod data on server holders.
 
-- Java-порядок ключей без аллокации: `AttachmentKeyView`, `Utf16Units::{Owned,Borrowed}`, сравнение namespace затем name в UTF-16; `Borrow<dyn AttachmentKeyView>` для `(JavaString, JavaString)`.
-- `AttachmentError::{MissingHolder,TypeMismatch,Decode,Encode,InvalidNamespace,InvalidCopyPolicy,InvalidSyncPolicy,HolderBusy,UnsupportedHolder}`; стабильные имена семейств.
+- Allocation-free Java key ordering: `AttachmentKeyView`, `Utf16Units::{Owned,Borrowed}`, comparison of namespace then name in UTF-16; `Borrow<dyn AttachmentKeyView>` for `(JavaString, JavaString)`.
+- `AttachmentError::{MissingHolder,TypeMismatch,Decode,Encode,InvalidNamespace,InvalidCopyPolicy,InvalidSyncPolicy,HolderBusy,UnsupportedHolder}`; stable family names.
 - `ATTACHMENTS_KEY = "horizon:attachments"`.
-- `Holder::{Entity(u32),Player(u128),BlockEntity([i32;3]),Chunk([i32;2]),Level,OriginalPlayer(u64)}` (последний — только в clone-хуке).
+- `Holder::{Entity(u32),Player(u128),BlockEntity([i32;3]),Chunk([i32;2]),Level,OriginalPlayer(u64)}` (the last one — only in the clone hook).
 - `AttachmentAccess::{Existing,Store}`, `AttachmentValue = Arc<dyn Any + Send + Sync>`, `AttachmentPolicy {copy_on_death, sync}`, `AttachmentForm`, `AttachmentWrite::{Decoded,Default,Set}`.
-- `AttachmentHost::attachments`, `AttachmentStore::{holds,decoded,saved,store,discard,queue_sync}` (бланкет для `AttachmentHost`), `AttachmentCodec<T>`, `AttachmentType<T>`.
-- Операции: `get/has/get_existing/with_decoded/set/remove/sync_data/keep`. `get_existing` декодирует один раз и кэширует; `set` отвергает type mismatch; `remove` возвращает значение и удаляет недекодируемое; `keep` кодирует и публикует `Arc`.
-- Запись: `Entry::{Raw,Decoded}`, `ReadCache` с `OnceLock<AttachmentValue>`, несколько Rust-типов читают одно raw-значение; неудачные декоды не кэшируются.
-- `Attachments`: `BTreeMap` + `raw: Option<Arc<Compound>>` (сохраняет неизвестный NBT) + `pending` + registration. `Clone` **отсоединяет** регистрацию. `from_nbt/to_nbt`, `copy_on_death`, `take_sync_changes`, `apply_sync`.
-- Инварианты тестов: удаление значений **после снятия лока индекса**, дефолты/кодеки не выполняются под локом, query не создаёт default, синхронизация и OriginalPlayer.
+- `AttachmentHost::attachments`, `AttachmentStore::{holds,decoded,saved,store,discard,queue_sync}` (blanket impl for `AttachmentHost`), `AttachmentCodec<T>`, `AttachmentType<T>`.
+- Operations: `get/has/get_existing/with_decoded/set/remove/sync_data/keep`. `get_existing` decodes once and caches; `set` rejects type mismatch; `remove` returns the value and removes undecodable data; `keep` encodes and publishes an `Arc`.
+- Storage: `Entry::{Raw,Decoded}`, `ReadCache` with `OnceLock<AttachmentValue>`; multiple Rust types read one raw value; failed decodes are not cached.
+- `Attachments`: `BTreeMap` + `raw: Option<Arc<Compound>>` (preserves unknown NBT) + `pending` + registration. `Clone` **detaches** the registration. `from_nbt/to_nbt`, `copy_on_death`, `take_sync_changes`, `apply_sync`.
+- Test invariants: values are removed **after releasing the index lock**, defaults/codecs do not run under the lock, queries do not create defaults, sync and OriginalPlayer.
 
-### `attachments/index.rs` (816 строк)
+### `attachments/index.rs` (816 lines)
 
-- `AttachmentKey = (JavaString, JavaString)`, `AttachmentRow<H>`, `AttachmentSnapshot<H>` с `slots: FxHashMap<H,usize>` для O(1).
-- `AttachmentOwner<H>` — non-forgeable токен резидентности; `AttachmentChange<T> #[must_use]` задерживает drop вытесненных `Arc` вне mutex-guard.
-- `AttachmentIndex<H>`: COW-снимки через `Arc`, `Arc::make_mut` только если версия удержана; registration/unload — явные операции, never Drop; `static NEXT_GENERATION: AtomicU64` с проверкой переполнения.
-- 10 000 незарегистрированных держателей не создают work; токены из другого индекса не публикуют.
+- `AttachmentKey = (JavaString, JavaString)`, `AttachmentRow<H>`, `AttachmentSnapshot<H>` with `slots: FxHashMap<H,usize>` for O(1).
+- `AttachmentOwner<H>` — a non-forgeable residency token; `AttachmentChange<T> #[must_use]` defers dropping displaced `Arc`s outside the mutex guard.
+- `AttachmentIndex<H>`: COW snapshots via `Arc`, `Arc::make_mut` only if the version is held; registration/unload are explicit operations, never Drop; `static NEXT_GENERATION: AtomicU64` with overflow checking.
+- 10 000 unregistered holders produce no work; tokens from another index do not publish.
 
-### `attachments/index_key.rs` (124)
+### `attachments/index_key.rs` (124 lines)
 
-Allocation-free lookup по UTF-8: `Units::{Saved,Named}`, `Lookup`; `Hash for dyn Lookup` упаковывает 4 `u16` в `u64`, чтобы owned-ключи и заимствованные UTF-8 давали один поток. Непарный суррогат `0xd800` не равен U+FFFD.
+Allocation-free lookup over UTF-8: `Units::{Saved,Named}`, `Lookup`; `Hash for dyn Lookup` packs four `u16`s into a `u64` so that owned keys and borrowed UTF-8 produce one stream. An unpaired surrogate `0xd800` is not equal to U+FFFD.
 
 ### `attachments/lifetime.rs`, `observer.rs`, `query.rs`, `resident.rs`
 
-- **lifetime**: слот на авторитетном объекте; пустой слот — один указатель; `Clone` всегда отдаёт пустой слот; `Drop → retire`.
-- **observer**: только `Weak<Mutex<AttachmentIndex>>`; резолвер вызывается вне лока и может отказать в идентичности.
-- **query**: `AttachmentBatch<H>` оборачивает `Arc<AttachmentSnapshot>`; `iter()` без локов и клонов; `get` O(1); тесты с кастомным аллокатором доказывают **0 аллокаций** при обходе 1 000 декодированных строк.
-- **resident**: `ResidentAttachments {contents, lifetime}`, `Drop → retire`, клоны содержат только отсоединённые данные.
+- **lifetime**: a slot on the authoritative object; an empty slot is one pointer; `Clone` always yields an empty slot; `Drop → retire`.
+- **observer**: only `Weak<Mutex<AttachmentIndex>>`; the resolver is called outside the lock and may refuse identity.
+- **query**: `AttachmentBatch<H>` wraps `Arc<AttachmentSnapshot>`; `iter()` with no locks or clones; `get` is O(1); tests with a custom allocator prove **0 allocations** when traversing 1 000 decoded strings.
+- **resident**: `ResidentAttachments {contents, lifetime}`, `Drop → retire`, clones contain only detached data.
 
-## `byte_channel.rs` (911 строк)
+## `byte_channel.rs` (911 lines)
 
-- Производители не ждут (`try_send`), есть `reserve`, `reserve_waiting`, `reserve_over_budget`; потребитель блокируется.
-- Каждое значение charge’ит свою heap-память (для `Vec` — capacity) плюс `message_overhead<T>()`; control-значения идут вне квоты.
-- `Permit<T>`, `Charge`, `OwnedReceipt<T>`, `ReceiveLease<T>` — кредит удерживается до-drop лизы и переживает закрытие обоих концов.
-- `channel<T>(capacity)` требует `capacity >= message_overhead::<T>()`; `Receiver::{try_recv,recv,recv_timeout,*_owned}`.
-- Закрытия очищают очереди и не выполняют деструкторы под локом. Тесты: параллельный flood ограничен 31 сообщением, control проходит при полном бюджете, переполнение `usize`, пробуждения.
+- Producers do not wait (`try_send`); there is `reserve`, `reserve_waiting`, `reserve_over_budget`; the consumer blocks.
+- Each value is charged for its heap memory (for `Vec`, its capacity) plus `message_overhead<T>()`; control values are outside the quota.
+- `Permit<T>`, `Charge`, `OwnedReceipt<T>`, `ReceiveLease<T>` — credit is held until the lease is dropped and survives closure of both ends.
+- `channel<T>(capacity)` requires `capacity >= message_overhead::<T>()`; `Receiver::{try_recv,recv,recv_timeout,*_owned}`.
+- Closures clear queues and do not run destructors under the lock. Tests: parallel flood is capped at 31 messages, control passes at full budget, `usize` overflow, wake-ups.
 
-## `capability_generations.rs` (105)
+## `capability_generations.rs` (105 lines)
 
-`CapabilityGenerations {drawn, floor, chunks}`; `get` — два lookup без аллокации; `invalidate` рисует новый номер; `unload_chunk` сдвигает `floor`; `draw` с `checked_add`. Гарантия: позиция никогда не видит прежний номер после выгрузки чанка.
+`CapabilityGenerations {drawn, floor, chunks}`; `get` — two lookups without allocation; `invalidate` draws a new number; `unload_chunk` shifts `floor`; `draw` with `checked_add`. Guarantee: a position never sees a previous number after a chunk unload.
 
-## `dispatch_failures.rs` (19)
+## `dispatch_failures.rs` (19 lines)
 
-`thread_local! Rc<Cell<u64>>`; `dispatch_failure_counter()` копирует Rc для thread-owned состояния движка; `record_dispatch_failure()` инкрементирует `wrapping_add(1)`. Изменённое значение означает: guest-вызов или декодирование ответа завершилось неудачей, и **предыдущие host-эффекты не считаются принятым ответом**.
+`thread_local! Rc<Cell<u64>>`; `dispatch_failure_counter()` copies the Rc for thread-owned engine state; `record_dispatch_failure()` increments with `wrapping_add(1)`. A changed value means: the guest call or response decoding failed, and **previous host effects are not considered an accepted response**.
 
-## `registry_keys.rs` (375)
+## `registry_keys.rs` (375 lines)
 
-- `Requests` объединяет `Names` для game_rules, blocks, fluids, items, effects, particles, block_entity_types, entity_types, game_events и `declared_fluids`.
-- `Names::{entries,slots,identifiers,utf16_slots,world_fluids,order}`; `request` добавляет `minecraft:` по умолчанию; стабильные слоты + список запросивших модов; `complete` публикует в историческом sorted-порядке; `resolve` собирает ошибки для всех модов.
+- `Requests` combines `Names` for game_rules, blocks, fluids, items, effects, particles, block_entity_types, entity_types, game_events and `declared_fluids`.
+- `Names::{entries,slots,identifiers,utf16_slots,world_fluids,order}`; `request` adds `minecraft:` by default; stable slots + a list of requesting mods; `complete` publishes in the historical sorted order; `resolve` collects errors for all mods.
 - `ParticleKind::{Vanilla(u32),Custom}`, `resolve_particles`, `TAG_NAMES: LazyLock<RwLock<Names>>`, `tag_slot`.
-- `VANILLA_DIMENSIONS` (3 слота) и `EXTRA_DIMENSIONS` через `Box::leak`: ключ, выданный один раз, валиден до выхода.
+- `VANILLA_DIMENSIONS` (3 slots) and `EXTRA_DIMENSIONS` via `Box::leak`: a key issued once is valid until exit.
 - `Effects`, `resolve_effects`, `resolve_block_entity_types`.
 
-## Прочие модули
+## Other modules
 
-| Файл | Содержание |
+| File | Contents |
 |---|---|
-| `block_definitions.rs` (152) | `BlockDefinition {properties,states,ordinals,default}`; ≤65 536 состояний; валидация дубликатов/свойств; `Blocks::prepare`ATOMарно публикует имена+definition |
-| `block_entities.rs` (63) | `MADE: AtomicU64`, `UPDATE_FIELDS: Mutex<BTreeMap<u64,Compound>>`, `WAITING: AtomicUsize` быстрый путь; одноразовые client update fields по identity. Plain-data entity пересекает границу WASM без отложенных полей |
-| `subscribers.rs` (145) | `Subscription {index,hook,priority,receives_cancelled}`; `Subscribers` хранит `words: Box<[u64]>` (битовые множества `mods.div_ceil(64)`); дедуп и сортировка `(hook, Reverse(priority), index)` один раз при установке |
-| `water_tickets.rs` (265) | Session-only индексы залитых областей; `MAX_CHUNKS = 65 536`; global `LEVELS: Mutex<Vec<Weak<Shared>>>`; `add/remove/contains/clear/remove_owner`; пустые уровни не аллоцируют, querying/farmland tick не зовут mod-код |
+| `block_definitions.rs` (152) | `BlockDefinition {properties,states,ordinals,default}`; ≤65 536 states; duplicate/property validation; `Blocks::prepare` atomically publishes names + definition |
+| `block_entities.rs` (63) | `MADE: AtomicU64`, `UPDATE_FIELDS: Mutex<BTreeMap<u64,Compound>>`, `WAITING: AtomicUsize` fast path; one-shot client update fields by identity. A plain-data entity crosses the WASM boundary without deferred fields |
+| `subscribers.rs` (145) | `Subscription {index,hook,priority,receives_cancelled}`; `Subscribers` stores `words: Box<[u64]>` (bitsets of `mods.div_ceil(64)`); dedup and sorting `(hook, Reverse(priority), index)` once at installation |
+| `water_tickets.rs` (265) | Session-only indices of flooded regions; `MAX_CHUNKS = 65 536`; global `LEVELS: Mutex<Vec<Weak<Shared>>>`; `add/remove/contains/clear/remove_owner`; empty levels do not allocate, querying/farmland tick does not call mod code |
 
-## Правила границы guest/host
+## Guest/host boundary rules
 
-Типы runtime помечены `// no wire:` (например `attachments.rs:91-92,137,152,…`) и пересекают границу только как `JavaString`-ключи, NBT/Compound и зарегистрированные кодки. Бюджеты и failure-generation защищают синхронный dispatch от исчерпания памяти и ложного принятия host-эффектов.
+Runtime types are marked `// no wire:` (for example `attachments.rs:91-92,137,152,…`) and cross the boundary only as `JavaString` keys, NBT/Compound and registered codecs. Budgets and failure-generation protect synchronous dispatch from memory exhaustion and false acceptance of host effects.

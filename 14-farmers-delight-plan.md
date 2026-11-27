@@ -1,39 +1,39 @@
-# 14 — План порта Farmer's Delight на Horizon SDK
+# 14 — Farmer's Delight port plan for Horizon SDK
 
-Рабочая папка проекта: `C:\Users\novvyim\Documents\farmersdelight`. SDK: `C:\Users\novvyim\Documents\farmersdelight\.horizon\sdk`.
+Project working folder: `C:\Users\novvyim\Documents\farmersdelight`. SDK: `C:\Users\novvyim\Documents\farmersdelight\.horizon\sdk`.
 
-Это дорожная карта, а не готовый код. Точные сигнатуры всегда сверяйте в `surface.json`. См. также `10-patterns.md`.
+This is a roadmap, not ready-made code. Always verify exact signatures against `surface.json`. See also `10-patterns.md`.
 
-## 0. Принцип порта
+## 0. Port principle
 
-Farmer's Delight — в основном **контент + поведения блоков/предметов + кастомные рецепты + block entity**. Всё это покрывается:
+Farmer's Delight is mostly **content + block/item behaviors + custom recipes + block entities**. All of this is covered by:
 
-| Подсистема FD | Механизм Horizon |
+| FD subsystem | Horizon mechanism |
 |---|---|
-| Блоки (доска, кастрюля, плита, корзина, коврики, дикие растения, crops) | `BlocksRegistrar::{block_key, attach_block_part, attach_block_part_tag}`, `BlockPart` |
-| Предметы (ножи, посуда, еда, тесто, семена) | `ItemsRegistrar::{item_key, attach_item_part, register_tooltip_appender}`, `ItemPart` |
-| Block entity (кастрюля, доска, контейнеры) | `BlockEntitiesRegistrar::{declare_block_entity_type, attach_block_entity_part, declare_block_entity_part_state}`, `ModBlockEntity`/`ModContainer` |
-| Слоты/жидкости/энергия | capabilities `ITEMS`, `FLUIDS`, `STORAGE`, `ENERGY`; `default_capabilities::{block_container, block_fluids}` |
-| Рецепты (cutting board, cooking pot) | `register_recipe_type` + `add_recipe_serializer`, `CraftingRecipeKind`, `RecipeRule`, `recipe_book_type`, `menu_recipe_book` |
-|-growth/сбор урожая | scoped хуки `random_tick`, `tick_block`, `harvest`, `use_on`, `can_sustain_plant_v2` |
-| Синхронизация состояния | `ModRevision`, payload (`add_typed_payload`), attachment-хранилище при необходимости |
-| Клиентский UI/рендер | `draw.rs` (DrawContext/BlockEntityDrawContext), `screens.rs`, item model context, sounds/particles |
-| Данные/теги/локализация | datapack registries, data maps, tags, `behaviour:add_to_merging` |
+| Blocks (board, cooking pot, stove, basket, mats, wild plants, crops) | `BlocksRegistrar::{block_key, attach_block_part, attach_block_part_tag}`, `BlockPart` |
+| Items (knives, tableware, food, dough, seeds) | `ItemsRegistrar::{item_key, attach_item_part, register_tooltip_appender}`, `ItemPart` |
+| Block entities (cooking pot, cutting board, containers) | `BlockEntitiesRegistrar::{declare_block_entity_type, attach_block_entity_part, declare_block_entity_part_state}`, `ModBlockEntity`/`ModContainer` |
+| Slots/fluids/energy | capabilities `ITEMS`, `FLUIDS`, `STORAGE`, `ENERGY`; `default_capabilities::{block_container, block_fluids}` |
+| Recipes (cutting board, cooking pot) | `register_recipe_type` + `add_recipe_serializer`, `CraftingRecipeKind`, `RecipeRule`, `recipe_book_type`, `menu_recipe_book` |
+| Growth/harvesting | scoped hooks `random_tick`, `tick_block`, `harvest`, `use_on`, `can_sustain_plant_v2` |
+| State synchronization | `ModRevision`, payload (`add_typed_payload`), attachment storage if needed |
+| Client UI/rendering | `draw.rs` (DrawContext/BlockEntityDrawContext), `screens.rs`, item model context, sounds/particles |
+| Data/tags/localization | datapack registries, data maps, tags, `behaviour:add_to_merging` |
 
-**Нет необходимости** в worldgen-интерфейсах (chunk generator/biome source/density function), поэтому WASМ-ограничения из `11-pitfalls.md` здесь не мешают — мод можно собрать и нативно, и в WASM.
+**No need** for worldgen interfaces (chunk generator/biome source/density function), so the WASM limitations from `11-pitfalls.md` do not get in the way here — the mod can be built both natively and in WASM.
 
-## 1. Каркас и инфраструктура (фаза 0)
+## 1. Skeleton and infrastructure (phase 0)
 
-1. Создать крейт с `mod_api` зависимостью, `#[horizon_mod] impl Hooks` (шаблон из `api/src/lib.rs:12-30`).
-2. Настроить тесты: `mod_api::testing::with_mods` + `FakeHost` (`api/src/testing.rs:4-12`); TODO-тесты для каждого registration-вызова.
-3. Зафиксировать namespace `farmersdelight` и сверить с manifest-owned namespaces (`parts/owned_namespaces.rs:4-34`).
-4. Проверить, что сборка проходит и с `wasm32` (feature `wasm-guest` для тестов транспорта).
+1. Create a crate with a `mod_api` dependency, `#[horizon_mod] impl Hooks` (template from `api/src/lib.rs:12-30`).
+2. Set up tests: `mod_api::testing::with_mods` + `FakeHost` (`api/src/testing.rs:4-12`); TODO tests for each registration call.
+3. Fix the `farmersdelight` namespace and verify it against manifest-owned namespaces (`parts/owned_namespaces.rs:4-34`).
+4. Check that the build passes with `wasm32` as well (feature `wasm-guest` for transport tests).
 
-**Критерий готовности:** пустой мод загружается, register вызывается, тесты зелёные.
+**Readiness criterion:** the empty mod loads, register is called, tests are green.
 
-## 2. Базовый контент (фаза 1)
+## 2. Basic content (phase 1)
 
-Для каждой группы предметов/блоков:
+For each group of items/blocks:
 
 ```rust
 fn register(&self, r: &mut dyn Registrar, cx: &RegistrationContext) {
@@ -45,75 +45,75 @@ fn register(&self, r: &mut dyn Registrar, cx: &RegistrationContext) {
 }
 ```
 
-- Все ID — только в своём namespace; дубликатыparts одного `type_name` на объект приведут к отказу (`parts/unions.rs.in:1-3`).
-- Для tag-привязок помнить: они разрешаются **заново** при открытии мира и `/reload`, сохраняется более ранний по `mod_index` (`parts/shared.rs:404-543`).
-- РегистрацияATOMарна: при `cx.refuse(...)` все декларации мода откатываются чекпоинтом (`registration_refusal.rs:28-79`).
+- All IDs must be in your own namespace only; duplicate parts of the same `type_name` on one object will be rejected (`parts/unions.rs.in:1-3`).
+- For tag bindings, remember: they are resolved **anew** when a world is opened and on `/reload`, and the earlier one by `mod_index` wins (`parts/shared.rs:404-543`).
+- Registration is atomic: on `cx.refuse(...)` all of the mod's declarations are rolled back by a checkpoint (`registration_refusal.rs:28-79`).
 
-**Критерий:** все блоки/предметы регистрируются, ключи резолвятся, отказов нет.
+**Criterion:** all blocks/items are registered, keys resolve, no refusals.
 
-## 3. Block entity и capability (фаза 2)
+## 3. Block entities and capabilities (phase 2)
 
-1. `declare_block_entity_type(...)`, при необходимости `block_entity_type_key` и `set_block_entity_transform` (для структур).
-2. `ModBlockEntity` + `ModRevision` (`item/containers.rs:13-52,194-199`); каждое `DerefMut` двигает revision — дешёвая замена сравнения содержимого.
-3. Слоты: либо `r.block_container(...)` (встроенный провайдер), либо свой `r.block_capability(&ITEMS, …)` с `before_game` только если нужно перехватить ванильный ответ. Пример из доков: `r.block_capability(&ITEMS, &bin, |…| Some(Box::new(Voids)))`.
-4. Жидкости кастрюли: `r.block_fluids(...)` + capability `FLUIDS`; либо свой `FluidHandler`. Помнить: первый ответивший побеждает, `before_game → игра → остальные` (`parts/capabilities.rs:122-155`).
-5. Все мутации — через `run_transaction(host, |tx| …)` (`item/transaction.rs:163-188`); abort при `Err`/panic. `merge_data/replace_data` откатываются, `set_changed` — нет.
+1. `declare_block_entity_type(...)`, and if needed `block_entity_type_key` and `set_block_entity_transform` (for structures).
+2. `ModBlockEntity` + `ModRevision` (`item/containers.rs:13-52,194-199`); every `DerefMut` advances the revision — a cheap replacement for comparing contents.
+3. Slots: either `r.block_container(...)` (the built-in provider) or your own `r.block_capability(&ITEMS, …)` with `before_game` only if you need to intercept the vanilla response. Doc example: `r.block_capability(&ITEMS, &bin, |…| Some(Box::new(Voids)))`.
+4. Cooking pot fluids: `r.block_fluids(...)` + the `FLUIDS` capability; or your own `FluidHandler`. Remember: the first responder wins, `before_game → game → others` (`parts/capabilities.rs:122-155`).
+5. All mutations go through `run_transaction(host, |tx| …)` (`item/transaction.rs:163-188`); abort on `Err`/panic. `merge_data/replace_data` roll back, `set_changed` does not.
 
-**Критерий:** открытие/закрытие контейнера, вставка/извлечение предметов и жидкостей, корректный abort.
+**Criterion:** opening/closing a container, inserting/extracting items and fluids, and correct abort behavior.
 
-## 4. Рецепты (фаза 3)
+## 4. Recipes (phase 3)
 
-Кастомные типы рецептов FD (cutting board, cooking pot):
+Custom FD recipe types (cutting board, cooking pot):
 
-1. `r.register_recipe_type("farmersdelight:cutting")` или `r.add_recipe_serializer(...)` — тот тоже требует Wire-кодека.
-2. Реализовать `CraftingRecipeKind`: `decode(json)` (без поля `type`), `matches`, `assemble` (counts 1..=99), `remaining_items`, `write` (≤1 МиБ).
-3. Ингредиенты: `Ingredient` с `items/order/custom/children/rule/display`; поддерживаются NeoForge-формы (`compound`, `intersection`, `difference`, `components`) через `__private/ingredient_parser.rs`.
-4. Книга рецептов: `r.recipe_book_type("farmersdelight:book")` (≤256 байт, ≤1024 книг), связать с меню `r.menu_recipe_book(...)`.
-5. Для «простых» преобразований (ставка, красильня) можно обойтись 15 готовыми `RecipeRule` (`item/recipe_rule.rs:135`).
+1. `r.register_recipe_type("farmersdelight:cutting")` or `r.add_recipe_serializer(...)` — the latter also requires a Wire codec.
+2. Implement `CraftingRecipeKind`: `decode(json)` (without the `type` field), `matches`, `assemble` (counts 1..=99), `remaining_items`, `write` (≤1 MiB).
+3. Ingredients: `Ingredient` with `items/order/custom/children/rule/display`; NeoForge forms (`compound`, `intersection`, `difference`, `components`) are supported via `__private/ingredient_parser.rs`.
+4. Recipe book: `r.recipe_book_type("farmersdelight:book")` (≤256 bytes, ≤1024 books), link it to the menu with `r.menu_recipe_book(...)`.
+5. For "simple" transformations (compost, dyeing), you can get by with the 15 ready-made `RecipeRule`s (`item/recipe_rule.rs:135`).
 
-**Критерий:** рецепт читается из JSON, матчится, собирается, остатки корректны, книга показывает категории.
+**Criterion:** the recipe reads from JSON, matches, assembles, leftovers are correct, and the book shows categories.
 
-## 5. Crops и взаимодействия (фаза 4)
+## 5. Crops and interactions (phase 4)
 
-- `BlockPart` с `random_tick`/`tick_block` для роста; детерминированный RNG — `LevelRandomHost::random()`/`set_random()`, не `std::rand`.
-- Хуки `can_sustain_plant`, `may_place_on`, `can_survive` (`world/survival.rs` нативные вызовы) — только если нужна замена ванильных правил.
-- Сбор урожая: scoped хуки `harvest`, `use_on` (`ItemPart`/`BlockPart`) + `survival` проверки; держите ответ в write boundary — `ItemStack` проверяет лимиты на записи, не в рекорде (`item/item_stack.rs:46-58`).
-- Дикие растения: `GroundProvider` (`world/ground.rs:45`) или обычные block part’ы.
+- `BlockPart` with `random_tick`/`tick_block` for growth; deterministic RNG — `LevelRandomHost::random()`/`set_random()`, not `std::rand`.
+- Hooks `can_sustain_plant`, `may_place_on`, `can_survive` (native calls in `world/survival.rs`) — only if vanilla rules need replacing.
+- Harvesting: scoped hooks `harvest`, `use_on` (`ItemPart`/`BlockPart`) + `survival` checks; keep the response in the write boundary — `ItemStack` checks write limits, not the record (`item/item_stack.rs:46-58`).
+- Wild plants: `GroundProvider` (`world/ground.rs:45`) or ordinary block parts.
 
-**Критерий:** рост детерминирован, сбор не ломает границы стека, tag-parts корректно пересчитываются при `/reload`.
+**Criterion:** growth is deterministic, harvesting does not break stack boundaries, tag-parts are correctly recomputed on `/reload`.
 
-## 6. Меню, клиент, синхронизация (фаза 5)
+## 6. Menus, client, synchronization (phase 5)
 
-- `MenuPart` (`menu_slot_rules`, `menu_still_valid`, `menu_transfer`), `MenuSlotPlace` для слотов без блока.
-- Прогресс кастрюли/доски: `ModRevision` + typed payload (`add_typed_payload`) или attachment с `sync: true` (`runtime/attachments.rs`, `AttachmentPolicy`). Payload публикуется **после root commit**.
-- Клиент: `DrawContext`/`BlockEntityDrawContext` для рендера, `screens.rs` для экранов, `register_tooltip_appender` с якорями (23 ванильных), звуки/партиклы locality через `ClientHost` (часть — в очередь на кадр).
-- Не забудьте `client_requirements`: client part или обязательный client payload делает мод нетолько-server (`parts/client_requirements.rs`).
+- `MenuPart` (`menu_slot_rules`, `menu_still_valid`, `menu_transfer`), `MenuSlotPlace` for slots without a block.
+- Cooking pot/cutting board progress: `ModRevision` + typed payload (`add_typed_payload`) or an attachment with `sync: true` (`runtime/attachments.rs`, `AttachmentPolicy`). The payload is published **after the root commit**.
+- Client: `DrawContext`/`BlockEntityDrawContext` for rendering, `screens.rs` for screens, `register_tooltip_appender` with anchors (23 vanilla ones), sounds/particles locality via `ClientHost` (some queued to the frame).
+- Don't forget `client_requirements`: a client part or a mandatory client payload makes the mod not server-only (`parts/client_requirements.rs`).
 
-**Критерий:** GUI работает, состояние синхронизируется, клиентская часть не ломает server-only установку.
+**Criterion:** the GUI works, state is synchronized, and the client part does not break a server-only installation.
 
-## 7. Данные, теги, локализация (фаза 6)
+## 7. Data, tags, localization (phase 6)
 
-- Теги блоков/предметов: `attach_block_part_tag`/`attach_item_part_tag`; `tags()` — `#[service]` только в доступной фазе.
+- Block/item tags: `attach_block_part_tag`/`attach_item_part_tag`; `tags()` is `#[service]` only in an available phase.
 - Data maps: `typed_entries!`, latest file wins, `#tag`, replace/remove (`world/data_maps.rs`).
-- Datapack registry для кастомных данных мода: плоская схема полей, atomарная загрузка (`world/datapack_registry*.rs`).
-- `behaviour:add_to_merging` позволяет добавлять записи в чужие structure sets/pools/processor lists через `horizon:add_to` (приоритет по `horizon:priority`, по умолчанию 1000).
+- Datapack registry for custom mod data: flat field schema, atomic loading (`world/datapack_registry*.rs`).
+- `behaviour:add_to_merging` lets you add entries to other mods' structure sets/pools/processor lists via `horizon:add_to` (priority by `horizon:priority`, default 1000).
 
-## 8. Верификация и качество (фаза 7)
+## 8. Verification and quality (phase 7)
 
-- `with_mods` + `FakeHost` тесты на каждую регистрацию и capability.
-- `profiling::guard`/`install(provider)` — измерить hot-path (тик кастрюли, рецикл рецептов).
-- `update-knowledge.ps1 -CheckOnly` перед обновлением SDK: сверить commit/хеш поверхности.
-- Проверка WASM-сборки: `cargo build --target wasm32-… --features wasm-guest` (через инструменты Horizon launcher).
+- `with_mods` + `FakeHost` tests for every registration and capability.
+- `profiling::guard`/`install(provider)` — measure hot paths (cooking pot tick, recipe recycling).
+- `update-knowledge.ps1 -CheckOnly` before updating the SDK: check the surface commit/hash drift.
+- Verify the WASM build: `cargo build --target wasm32-… --features wasm-guest` (via Horizon launcher tools).
 
-## Риски и как их избежать
+## Risks and how to avoid them
 
-| Риск | Митигация |
+| Risk | Mitigation |
 |---|---|
-| Отказ регистрации из-за чужого namespace | `owned_declaration_id`, все ID префиксованы `farmersdelight:` |
-| Два part одного вида на блок | один `type_name` на объект; tag-parts дедуплицируются по `mod_index` |
-| Capability перехвачен другим модом | явно выбрать `before_game` только там, где это нужно; помнить first-wins |
-| Stale хендл block entity | `generation` в `BlockEntityRef`; перерезолвить после изменения блока |
-| Нарушение фазы | писать в мир только с `&mut dyn ServerHost` в `World`; RegistrationContext не Host |
-| Потеря синхронизации | `ModRevision` + payload после commit; `set_changed` не откатывается |
-| Превышение лимитов рецепта | ≤1 МиБ wire-значения; counts 1..=99 |
-| Дрейф API при обновлении SDK | `stats-baseline.json` + `update-knowledge.ps1 -CheckOnly` |
+| Registration refusal due to a foreign namespace | `owned_declaration_id`, all IDs prefixed with `farmersdelight:` |
+| Two parts of the same kind on a block | one `type_name` per object; tag-parts are deduplicated by `mod_index` |
+| Capability intercepted by another mod | choose `before_game` explicitly only where needed; remember first-wins |
+| Stale block entity handle | `generation` in `BlockEntityRef`; re-resolve after the block changes |
+| Phase violation | write to the world only with `&mut dyn ServerHost` in `World`; RegistrationContext is not a Host |
+| Lost synchronization | `ModRevision` + payload after commit; `set_changed` does not roll back |
+| Exceeding recipe limits | ≤1 MiB wire value; counts 1..=99 |
+| API drift on SDK update | `stats-baseline.json` + `update-knowledge.ps1 -CheckOnly` |

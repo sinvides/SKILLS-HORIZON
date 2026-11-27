@@ -1,17 +1,17 @@
 ﻿<#
 .SYNOPSIS
-  Проверка и подкачка обновлений SDK Horizon из GitHub-релизов arismoko/horizon.
+  Check and download Horizon SDK updates from arismoko/horizon GitHub releases.
 .DESCRIPTION
-  Действия:
-    -Status   — показать текущее состояние (по умолчанию).
-    -Fetch    — найти свежий релиз sdk-*, скачать sdk.json/surface.json/api-source.tar.xz,
-                проверить SHA-256, распаковать, посчитать структурную дельту и записать
-                отчёт в updates/, не трогая установленный SDK.
-    -Install  — скопировать скачанный SDK поверх установленного ($SDK) и сохранить
-                резервную копию метаданных в updates/backup-*.json.
-    -Cleanup  — удалить временную папку загрузки.
-  Релиз считается новым только если его commit отличается от локального и не старше локального.
-  Старые версии не перепроверяются.
+  Actions:
+    -Status   — show current state (default).
+    -Fetch    — find the newest sdk-* release, download sdk.json/surface.json/api-source.tar.xz,
+                verify SHA-256, extract, compute a structural delta and write a report
+                to updates/ without touching the installed SDK.
+    -Install  — copy the downloaded SDK over the installed one ($SDK) and save
+                a metadata backup to updates/backup-*.json.
+    -Cleanup  — delete the temporary download folder.
+  A release counts as new only when its commit differs from the local one and is not older.
+  Older versions are never rechecked.
 .EXAMPLE
   powershell -File sync-sdk.ps1
   powershell -File sync-sdk.ps1 -Fetch
@@ -71,7 +71,7 @@ if ($Install) {
   $old = $state.commit.Substring(0,7)
   Copy-Item "$SDK\sdk.json" (Join-Path $backupDir "backup-sdk-$old.json") -Force
   Copy-Item "$SDK\surface.json" (Join-Path $backupDir "backup-surface-$old.json") -Force
-  # sdk.json/surface.json/build лежат в корне временной папки, исходники — в crates/
+  # sdk.json/surface.json/build are at the temp root, sources are in crates/
   foreach ($f in @('sdk.json','surface.json')) {
     if (Test-Path "$src\$f") { Copy-Item "$src\$f" "$SDK\$f" -Force }
   }
@@ -130,7 +130,7 @@ if ($Fetch) {
     Out $stateAvailable; return
   }
 
-  # Новая версия: качаем остальное и считаем дельту
+  # New version: download the rest and compute the delta
   $newSurfacePath = Get-Asset 'surface.json'
   $srcArchive = Get-Asset 'api-source.tar.xz'
   $extract = Join-Path $dest 'extract'
@@ -150,7 +150,7 @@ if ($Fetch) {
     $removed = @($oldMap.Keys | Where-Object { -not $newMap.ContainsKey($_) } | Sort-Object)
     $changed = @($newMap.Keys | Where-Object { $oldMap.ContainsKey($_) -and $oldMap[$_].hash -ne $newMap[$_].hash } | Sort-Object)
     $counts[$sec] = [ordered]@{ added=$added.Count; removed=$removed.Count; changed=$changed.Count }
-    $deltaLines += "## $sec — добавлено $($added.Count), удалено $($removed.Count), изменено $($changed.Count)"
+    $deltaLines += "## $sec — added $($added.Count), removed $($removed.Count), changed $($changed.Count)"
     foreach ($id in ($added | Select-Object -First 60)) {
       $doc = ''
       if ($newMap[$id].doc) { $doc = (($newMap[$id].doc -replace '\s+',' ').Trim()); if ($doc.Length -gt 220) { $doc = $doc.Substring(0,220) + '…' } }
@@ -161,7 +161,7 @@ if ($Fetch) {
     $deltaLines += ''
   }
 
-  #Дельта исходников
+  # Source delta
   function Map-Files([string]$root) {
     $m = @{}
     if (-not (Test-Path $root)) { return $m }
@@ -177,24 +177,24 @@ if ($Fetch) {
   $srcRemoved = @($oldSrc.Keys | Where-Object { -not $newSrc.ContainsKey($_) } | Sort-Object)
   $srcChanged = @($newSrc.Keys | Where-Object { $oldSrc.ContainsKey($_) -and $oldSrc[$_] -ne $newSrc[$_] } | Sort-Object)
   $counts['source_files'] = [ordered]@{ added=$srcAdded.Count; removed=$srcRemoved.Count; changed=$srcChanged.Count }
-  $deltaLines += "## Исходники — добавлено $($srcAdded.Count), удалено $($srcRemoved.Count), изменено $($srcChanged.Count)"
+  $deltaLines += "## Sources — added $($srcAdded.Count), removed $($srcRemoved.Count), changed $($srcChanged.Count)"
   foreach ($f in ($srcAdded | Select-Object -First 80)) { $deltaLines += "- **+ $f**" }
   foreach ($f in ($srcRemoved | Select-Object -First 40)) { $deltaLines += "- **- $f**" }
   foreach ($f in ($srcChanged | Select-Object -First 80)) { $deltaLines += "- **~ $f**" }
   $deltaLines += ''
   $deltaLines += '## Changelog sdk.json'
-  $deltaLines += "Предыдущий хеш поверхности: $($oldS.hash); новый: $($newS.hash)."
-  $deltaLines += "Новые id в релизе: $(@($new.surface.changes).Count)."
+  $deltaLines += "Previous surface hash: $($oldS.hash); new: $($newS.hash)."
+  $deltaLines += "New ids in this release: $(@($new.surface.changes).Count)."
   foreach ($c in @($new.surface.changes)) { $deltaLines += "- $c" }
 
   $updatesDir = Join-Path $Base 'updates'
   New-Item -ItemType Directory -Force -Path $updatesDir | Out-Null
   $short = $newCommit.Substring(0,7)
   $deltaPath = Join-Path $updatesDir "delta-$short-$(Get-Date -Format yyyyMMdd).md"
-  $header = @("# Дельта SDK: $($local.build.commit) -> $newCommit",'',"Релиз: $($latest.tag_name), опубликован $($latest.published_at)",'')
+  $header = @("# SDK delta: $($local.build.commit) -> $newCommit",'',"Release: $($latest.tag_name), published $($latest.published_at)",'')
   [System.IO.File]::WriteAllText($deltaPath, (($header + $deltaLines) -join "`n"), $enc)
 
-  # Временный набор выглядит как SDK: кладём sdk.json/surface.json в корень, crates/ уже распакован
+  # The temp set looks like an SDK: sdk.json/surface.json at root, crates/ already extracted
   $state.commit = $newCommit
   $state.surface_hash = $newS.hash
   $state.tag = $latest.tag_name
@@ -214,7 +214,7 @@ if ($Fetch) {
   return
 }
 
-# По умолчанию -Status
+# Default: -Status
 Out ([ordered]@{
   action='status'; commit=$state.commit; surface_hash=$state.surface_hash; tag=$state.tag
   status=$state.status; pending=$state.pending; delta=$state.delta; temp=$state.temp

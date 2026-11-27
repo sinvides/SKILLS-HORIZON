@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  Перегенерирует полный список хуков (13-hooks-full.md) и проверяет, не изменилась ли API-поверхность SDK.
+  Regenerates the complete hook list (13-hooks-full.md) and checks whether the SDK API surface changed.
 .DESCRIPTION
-  Читает $SDK\sdk.json и $SDK\surface.json. При вызове без параметров перезаписывает
-  13-hooks-full.md и stats-current.json, сравнивает их со stats-baseline.json и печатает
-  предупреждение при расхождении. С ключом -CheckOnly ничего не записывает.
+  Reads $SDK\sdk.json and $SDK\surface.json. Without parameters it overwrites
+  13-hooks-full.md and stats-current.json, compares them with stats-baseline.json and prints
+  a warning on drift. With -CheckOnly it writes nothing.
 .EXAMPLE
   powershell -File update-knowledge.ps1
   powershell -File update-knowledge.ps1 -CheckOnly
@@ -22,7 +22,7 @@ $enc = [System.Text.UTF8Encoding]::new($false)
 $manifest = Get-Content "$SDK\sdk.json" -Raw | ConvertFrom-Json
 $surface  = Get-Content "$SDK\surface.json" -Raw | ConvertFrom-Json
 
-# --- Статистика для проверки дрейфа -------------------------------------------------
+# --- Statistics for drift detection -------------------------------------------------
 $stats = [ordered]@{
   commit       = $manifest.build.commit
   game         = $manifest.build.game
@@ -56,7 +56,7 @@ $baselinePath = Join-Path $Base 'stats-baseline.json'
 $currentPath  = Join-Path $Base 'stats-current.json'
 if (-not (Test-Path $baselinePath)) {
   [System.IO.File]::WriteAllText($baselinePath, $statsJson, $enc)
-  Write-Host "Создан базовый снимок: $baselinePath"
+  Write-Host "Created baseline snapshot: $baselinePath"
 }
 $baseline = Get-Content $baselinePath -Raw | ConvertFrom-Json
 $drift = @()
@@ -64,28 +64,28 @@ foreach ($p in $statsObj.PSObject.Properties) {
   $a = $p.Value | ConvertTo-Json -Depth 6 -Compress
   $bProp = $baseline.PSObject.Properties[$p.Name]
   $b = if ($bProp) { $bProp.Value | ConvertTo-Json -Depth 6 -Compress } else { '<missing>' }
-  if ($a -ne $b) { $drift += "$($p.Name): было $b -> стало $a" }
+  if ($a -ne $b) { $drift += "$($p.Name): was $b -> now $a" }
 }
 if ($drift.Count) {
-  Write-Warning 'API-поверхность изменилась! Пересмотрите базу знаний:'
+  Write-Warning 'API surface has changed! Review the knowledge base:'
   $drift | ForEach-Object { Write-Warning "  $_" }
 } else {
-  Write-Host 'OK: поверхность SDK совпадает с базовым снимком.'
+  Write-Host 'OK: SDK surface matches the baseline snapshot.'
 }
 
 if ($CheckOnly) { return }
 
-# --- Генерация 13-hooks-full.md -----------------------------------------------------
+# --- Generate 13-hooks-full.md -----------------------------------------------------
 $labels = @{
-  player='Игрок'; block='Блоки'; register='Регистрация'; entity='Сущности'; screen='Экраны';
-  living='Живые сущности'; client='Клиент'; item='Предметы'; render='Рендер'; can='Проверки can_*';
-  on='События on_*'; is='Проверки is_*'; mob='Мобы'; menu='Меню'; server='Сервер'; world='Мир';
-  use='Использование'; should='Проверки should_*'; chunk='Чанки'; fluid='Жидкости';
-  camera='Камера'; play='Звук/проигрывание'; get='Получение'; level='Уровень'; explosion='Взрывы';
-  add='Добавление'; piston='Поршни'; mod='Мод'; gui='GUI'; replay='Replay'; loot='Лут';
-  anvil='Наковальня'; prepare='Prepare'; furnace='Печь'; vehicle='Транспорт'; rail='Рельсы';
-  recipe='Рецепты'; ender='Эндер'; inventory='Инвентарь'; potion='Зелья'; create='Создание';
-  data='Данные'; mouse='Мышь'; enchant='Зачарования'; tooltip='Подсказки'
+  player='Player'; block='Blocks'; register='Registration'; entity='Entities'; screen='Screens';
+  living='Living entities'; client='Client'; item='Items'; render='Rendering'; can='can_* checks';
+  on='on_* events'; is='is_* checks'; mob='Mobs'; menu='Menus'; server='Server'; world='World';
+  use='Use actions'; should='should_* checks'; chunk='Chunks'; fluid='Fluids';
+  camera='Camera'; play='Sound / playback'; get='Getters'; level='Level'; explosion='Explosions';
+  add='Additions'; piston='Pistons'; mod='Mod'; gui='GUI'; replay='Replay'; loot='Loot';
+  anvil='Anvil'; prepare='Prepare'; furnace='Furnace'; vehicle='Vehicles'; rail='Rails';
+  recipe='Recipes'; ender='Ender'; inventory='Inventory'; potion='Potions'; create='Creation';
+  data='Data'; mouse='Mouse'; enchant='Enchanting'; tooltip='Tooltips'
 }
 
 $groups = @{}
@@ -99,16 +99,16 @@ foreach ($h in $surface.hooks) {
 $sb = [System.Text.StringBuilder]::new()
 function W([string]$line = '') { [void]$sb.AppendLine($line) }
 
-W '# 13 — Полный список хуков (775)'
+W "# 13 — Complete hook list ($(@($surface.hooks).Count))"
 W ''
-W '> Файл сгенерирован скриптом `update-knowledge.ps1` из `$SDK\surface.json`.'
-W "> Коммит: $($manifest.build.commit); игра $($manifest.build.game); хеш поверхности: $($surface.hash)."
-W '> Для каждого хука указаны сторона, контракт, scope и первое предложение документации.'
-W '> Полную документацию смотрите в `surface.json` (поле `doc`) — она часто содержит критичные ограничения.'
+W '> Generated by `update-knowledge.ps1` from `$SDK\surface.json`.'
+W "> Commit: $($manifest.build.commit); game $($manifest.build.game); surface hash: $($surface.hash)."
+W '> For each hook: side, contract, scope and the first sentence of its documentation.'
+W '> Full documentation is in `surface.json` (`doc`) — it often contains critical constraints.'
 W ''
-W '## Сводка по категориям'
+W '## Summary by category'
 W ''
-W '| Категория | Хуков |'
+W '| Category | Hooks |'
 W '|---|---:|'
 foreach ($g in ($groups.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending)) {
   $label = if ($labels.ContainsKey($g.Key)) { $labels[$g.Key] } else { $g.Key }
@@ -119,19 +119,22 @@ foreach ($g in ($groups.GetEnumerator() | Sort-Object { $_.Value.Count } -Descen
   $label = if ($labels.ContainsKey($g.Key)) { $labels[$g.Key] } else { $g.Key }
   W "## $label — $($g.Value.Count)"
   W ''
-  W '| id | side | contract | scope | doc (начало) |'
+  W '| id | side | contract | scope | doc (excerpt) |'
   W '|---|---|---|---|---|'
   foreach ($h in ($g.Value | Sort-Object id)) {
     $scope = if ($h.scope) { "$($h.scope.kind):$($h.scope.key)" } else { '—' }
     $doc = ($h.doc -replace '\s+', ' ').Trim()
     if ($doc.Length -gt 190) { $doc = $doc.Substring(0,190) + '…' }
     $doc = $doc.Replace('|','\|')
+    # Sanitize mojibake inherited from upstream doc strings
+    $doc = $doc.Replace([string]::Concat([char]0x0432,[char]0x0402,[char]0x201D), [string][char]0x2014)
+    $doc = $doc.Replace([string]::Concat([char]0x0412,[char]0x00A7), [string][char]0x00A7)
     W "| $($h.id) | $($h.side) | $($h.contract) | $scope | $doc |"
   }
   W ''
 }
 
-W '## Алфавитный индекс (для быстрого grep)'
+W '## Alphabetical index (for quick grep)'
 W ''
 foreach ($h in ($surface.hooks | Sort-Object id)) {
   $scope = if ($h.scope) { " [$($h.scope.kind)]" } else { '' }
@@ -141,5 +144,5 @@ foreach ($h in ($surface.hooks | Sort-Object id)) {
 $outPath = Join-Path $Base '13-hooks-full.md'
 [System.IO.File]::WriteAllText($outPath, $sb.ToString(), $enc)
 [System.IO.File]::WriteAllText($currentPath, $statsJson, $enc)
-Write-Host "Записано: $outPath ($((Get-Item $outPath).Length) байт)"
-Write-Host "Записано: $currentPath"
+Write-Host "Written: $outPath ($((Get-Item $outPath).Length) bytes)"
+Write-Host "Written: $currentPath"
