@@ -1,4 +1,8 @@
-# Knowledge base: Horizon SDK (modding API, game 26.3)
+# SKILLS-HORIZON
+
+![Visitors](https://hits.sh/github.com/sinvides/SKILLS-HORIZON.svg)
+
+## Knowledge base: Horizon SDK (modding API, game 26.3)
 
 **Purpose.** This set of files is a self-contained description of the Horizon modding SDK for an AI agent. After reading it, the agent should understand what lives where, what each crate/module is responsible for, how the mod lifecycle works, and where to look up exact signatures.
 
@@ -77,5 +81,3 @@
 6. Handles are not pointers but `Copy` tokens with epoch/generation; stale is a normal result (`None`/`false`/`Err`).
 7. Unavailable in WASM: `entity_part`, `chunk_generator`, `biome_source`, `density_function_type`, services and path-based methods; `java_math` is replaced by `strict_math`.
 8. Some effects are deferred: payload — after root commit, level opening/replay — end of tick/frame.
-
-https://visitor-badge.laobi.icu/badge?page_id=sinvides.SKILLS-HORIZON
